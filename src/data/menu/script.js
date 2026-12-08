@@ -88,7 +88,7 @@ document.getElementById("report_anon_send").addEventListener("click", () => {
       notes: issueTypeValue == "general" ? reportNotesTextarea.value : null,
     },
     (message) => {
-      if (message.error) {
+      if (!message || message.error) {
         switchMenu("menu_error");
       } else {
         window.close();

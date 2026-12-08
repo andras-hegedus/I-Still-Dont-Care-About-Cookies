@@ -18550,16 +18550,13 @@ const rules = {
   "jobs.dayforcehcm.com": {
     s: '[test-id="cookie-preferences-banner"] { display: none !important; visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }',
   },
-  "www.yalispor.com.tr": {
+  "yalispor.com.tr": {
     s: "#ccp---nb { display: none !important; visibility: hidden !important; pointer-events: none !important; }",
-  },
-  "www.alternate.de": {
-    s: "#usercentrics-cmp-ui, #cmp-uc-shadow { display: none !important; visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }",
   },
   "x.com": {
     s: 'div[data-testid="BottomBar"] { display: none !important; visibility: hidden !important; pointer-events: none !important; }',
   },
-  "www.nhnieuws.nl": {
+  "nhnieuws.nl": {
     s: "dialog.ConsentManager_consentManager__C8qkZ, .ConsentManager_container__AcZob, .ConsentManager_cookieBar__8ysUo { display: none !important; visibility: hidden !important; pointer-events: none !important; height: 0 !important; width: 0 !important; overflow: hidden !important; } html, body { overflow: auto !important; }",
   },
   "de.industryarena.com": {

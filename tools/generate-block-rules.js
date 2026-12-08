@@ -34,18 +34,19 @@ function generateDeclarativeNetRules() {
     }
   }
 
-  for (const [domain, url] of Object.entries(blockUrls.specific)) {
-    const newRule = {
-      id: lastId++,
-      priority: 1,
-      action: { type: "block" },
-      condition: {
-        urlFilter: url[0],
-        resourceTypes: ["script", "stylesheet", "xmlhttprequest", "image"],
-        initiatorDomains: [domain],
-      },
-    };
-    result.push(newRule);
+  for (const [domain, urls] of Object.entries(blockUrls.specific)) {
+    for (const url of urls) {
+      result.push({
+        id: lastId++,
+        priority: 1,
+        action: { type: "block" },
+        condition: {
+          urlFilter: url,
+          resourceTypes: ["script", "stylesheet", "xmlhttprequest", "image"],
+          initiatorDomains: [domain],
+        },
+      });
+    }
   }
 
   console.log(JSON.stringify(result, null, "\t"));

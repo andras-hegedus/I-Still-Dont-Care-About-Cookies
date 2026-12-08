@@ -1,10 +1,9 @@
 import { blockUrls, commons, commonJSHandlers, rules } from "./rules.js";
 // Vars
-let initialized = false;
+let initPromise = null;
 let cachedRules = {};
 let tabList = {};
 const xmlTabs = {};
-let lastDeclarativeNetRuleId = 1;
 let settings = { statusIndicators: true, whitelistedDomains: {} };
 const isManifestV3 = chrome.runtime.getManifest().manifest_version == 3;
 
@@ -51,7 +50,6 @@ function getHostname(url, cleanup) {
 // Whitelisting
 function updateSettings() {
   return new Promise((resolve) => {
-    lastDeclarativeNetRuleId = 1;
     chrome.storage.local.get(
       { settings: { whitelistedDomains: {}, statusIndicators: true } },
       async ({ settings: storedSettings }) => {
@@ -78,9 +76,9 @@ async function updateWhitelistRules() {
   });
   const addRules = Object.entries(settings.whitelistedDomains)
     .filter((element) => element[1])
-    .map((v) => {
+    .map((v, index) => {
       return {
-        id: lastDeclarativeNetRuleId++,
+        id: index + 1,
         priority: 1,
         action: { type: "allow" },
         condition: {
@@ -91,10 +89,14 @@ async function updateWhitelistRules() {
       };
     });
 
-  chrome.declarativeNetRequest.updateDynamicRules({
-    addRules,
-    removeRuleIds: previousRules,
-  });
+  try {
+    await chrome.declarativeNetRequest.updateDynamicRules({
+      addRules,
+      removeRuleIds: previousRules,
+    });
+  } catch (error) {
+    console.error("Failed to update whitelist rules", error);
+  }
 }
 
 function isWhitelisted(tab) {
@@ -130,19 +132,23 @@ async function toggleWhitelist(tab) {
     return;
   }
 
-  if (tabList[tab.id].whitelisted) {
-    // const hostname = getWhitelistedDomain(tabList[tab.id]);
-    delete settings.whitelistedDomains[tabList[tab.id].hostname];
-  } else {
+  const newState = !tabList[tab.id].whitelisted;
+
+  if (newState) {
     settings.whitelistedDomains[tabList[tab.id].hostname] = true;
+  } else {
+    // The tab may be whitelisted through a parent domain (e.g. example.com
+    // for sub.example.com), so remove the entry that actually matched.
+    delete settings.whitelistedDomains[getWhitelistedDomain(tabList[tab.id])];
   }
-  chrome.storage.local.set({ settings }, function () {
-    for (const i in tabList) {
-      if (tabList[i].hostname == tabList[tab.id].hostname) {
-        tabList[i].whitelisted = !tabList[tab.id].whitelisted;
-      }
+  for (const i in tabList) {
+    if (tabList[i].hostname) {
+      tabList[i].whitelisted = isWhitelisted(tabList[i]);
     }
-  });
+  }
+  await new Promise((resolve) =>
+    chrome.storage.local.set({ settings }, resolve)
+  );
   if (isManifestV3) {
     await updateWhitelistRules();
   }
@@ -218,7 +224,7 @@ chrome.tabs.onRemoved.addListener(onRemovedListener);
 
 // chrome.runtime.onStartup.addListener(async () => await initialize(true));
 chrome.runtime.onInstalled.addListener(
-  async () => await initialize(false, true)
+  async () => await initialize(true, true)
 );
 
 // URL blocking
@@ -355,16 +361,19 @@ if (!isManifestV3) {
 
 function reportWebsite(info, tab, anon, issueType, notes, callback) {
   if (tab.url.indexOf("http") != 0 || !tabList[tab.id]) {
+    callback({ error: true });
     return;
   }
 
   const hostname = getHostname(tab.url);
 
-  if (hostname.length == 0) {
+  if (!hostname) {
+    callback({ error: true });
     return;
   }
 
   if (tabList[tab.id].whitelisted) {
+    callback({ error: true });
     return chrome.notifications.create("report", {
       type: "basic",
       title: chrome.i18n.getMessage("reportSkippedTitle", hostname),
@@ -423,9 +432,16 @@ function getBrowserAndVersion() {
   if (useragent.includes("Firefox")) {
     return useragent.match(/Firefox\/([0-9]+[\S]+)/)[0].replace("/", " ");
   } else if (useragent.includes("Chrome")) {
-    if (navigator.userAgentData.brands.length > 2) {
-      const { brand, version } = navigator.userAgentData.brands[1];
-      return brand + " " + version;
+    // Brand order is shuffled on purpose and includes a fake "Not A Brand"
+    // entry, so pick the most specific real brand instead of a fixed index.
+    const brands = navigator.userAgentData?.brands ?? [];
+    const real = brands.filter((b) => !/not.?a.?brand/i.test(b.brand));
+    const match =
+      real.find((b) => !/^(Chromium|Google Chrome)$/.test(b.brand)) ??
+      real.find((b) => b.brand == "Google Chrome") ??
+      real[0];
+    if (match) {
+      return match.brand + " " + match.version;
     }
   }
   return "Other";
@@ -499,7 +515,10 @@ function doTheMagic(tabId, frameId, anotherTry) {
           return;
         }
         if (currentTry > 5) {
-          setTimeout(() => doTheMagic(tabId, frameId || 0, currentTry + 1));
+          setTimeout(
+            () => doTheMagic(tabId, frameId || 0, currentTry + 1),
+            currentTry * 100
+          );
         } else {
           doTheMagic(tabId, frameId || 0, currentTry + 1);
         }
@@ -535,9 +554,7 @@ chrome.webNavigation.onCommitted.addListener(async (tab) => {
   if (tab.frameId > 0) {
     return;
   }
-  if (!initialized) {
-    await initialize();
-  }
+  await initialize();
 
   tabList[tab.tabId] = getPreparedTab(tab);
 
@@ -545,9 +562,7 @@ chrome.webNavigation.onCommitted.addListener(async (tab) => {
 });
 
 chrome.webNavigation.onCompleted.addListener(async function (tab) {
-  if (!initialized) {
-    await initialize();
-  }
+  await initialize();
   if (tab.frameId > 0 && tab.url != "about:blank") {
     doTheMagic(tab.tabId, tab.frameId);
   }
@@ -556,12 +571,12 @@ chrome.webNavigation.onCompleted.addListener(async function (tab) {
 // Toolbar menu
 
 chrome.runtime.onMessage.addListener((request, info, sendResponse) => {
-  initialize().then(() => {
+  initialize().then(async () => {
     let responseSend = false;
     if (typeof request == "object") {
       if (request.tabId && tabList[request.tabId]) {
         if (request.command == "get_active_tab") {
-          const response = { tab: tabList[request.tabId] };
+          const response = { tab: { ...tabList[request.tabId] } };
 
           if (response.tab.whitelisted) {
             response.tab.hostname = getWhitelistedDomain(
@@ -571,7 +586,7 @@ chrome.runtime.onMessage.addListener((request, info, sendResponse) => {
           sendResponse(response);
           responseSend = true;
         } else if (request.command == "toggle_extension") {
-          toggleWhitelist(tabList[request.tabId]);
+          await toggleWhitelist(tabList[request.tabId]);
         } else if (request.command == "report_website") {
           reportWebsite(
             info,
@@ -668,14 +683,20 @@ async function loadCachedRules() {
   cachedRules = {};
 }
 
-async function initialize(checkInitialized, magic) {
-  if (checkInitialized && initialized) {
-    return;
+// Runs once and shares the result; pass force to run it again (e.g. on install).
+function initialize(force, magic) {
+  if (!force && initPromise) {
+    return initPromise;
   }
-  loadCachedRules();
-  await updateSettings();
-  await recreateTabList(magic);
-  initialized = true;
+  initPromise = (async () => {
+    loadCachedRules();
+    await updateSettings();
+    await recreateTabList(magic);
+  })().catch((error) => {
+    initPromise = null; // allow a retry on the next call
+    throw error;
+  });
+  return initPromise;
 }
 
 initialize();
